@@ -22,7 +22,7 @@ PLAYLIST = "https://open.spotify.com/playlist/1Ft2TksegpwhljNNeKNpRe"
 ALBUM = "https://open.spotify.com/album/1weenld61qoidwYuZ1GESA"
 ARTIST = "https://open.spotify.com/artist/0gxyHStUsqpMadRV0Di1Qt"
 TRACK = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
-BAD = "https://open.spotify.com/playlist/doesnotexist000"
+BAD = "https://open.spotify.com/playlist/0000000000000000000000"  # well-formed ID that Spotify cannot find
 
 
 def make_song(index: int) -> Song:

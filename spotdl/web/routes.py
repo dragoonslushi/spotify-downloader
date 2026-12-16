@@ -3,6 +3,7 @@ Module which contains the web client routes and functions.
 """
 
 import asyncio
+import re
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator, List, Optional, cast
@@ -33,6 +34,16 @@ router = APIRouter()
 _background_tasks: set = set()
 
 templates = Jinja2Templates(directory=Path(__file__).parent / "components")
+# Only plain open.spotify.com track, album, playlist and artist URLs are accepted.
+# Anything else (spotify.link, other hosts, http://) is rejected before any lookup.
+SPOTIFY_URL_REGEX = re.compile(
+    r"^https://open\.spotify\.com/(intl-[a-z]{2}/)?(track|album|playlist|artist)/"
+    r"[A-Za-z0-9]{22}(\?[^\s]*)?$"
+)
+INVALID_URL_MESSAGE = (
+    "Not a supported Spotify URL. Use a track, album, playlist or artist link "
+    "starting with https://open.spotify.com/"
+)
 
 
 # PATHS
@@ -135,7 +146,7 @@ async def handle_get_client_search(datastar_signals: ReadSignals):
     app_state.logger.info(f"[{signals.client_id}] Search term: {signals.search_term}")
     is_valid_url = validate_search_term(signals.search_term)
 
-    if is_valid_url:
+    if is_valid_url or looks_like_url(signals.search_term):
         # redirect client to downloads page
         app_state.logger.info(
             f"[{signals.client_id}] Valid URL detected, redirecting to downloads..."
@@ -147,7 +158,9 @@ async def handle_get_client_search(datastar_signals: ReadSignals):
 
         # Download in the background. The redirect closes this SSE connection,
         # which would cancel a download that ran inside this generator.
-        if songs_to_download is not None:
+        # Nothing to start if the URL was rejected, failed to resolve, or is
+        # already being downloaded.
+        if songs_to_download:
             start_background_download(signals, songs_to_download)
 
         yield SSE.redirect("/downloads")
@@ -361,6 +374,7 @@ async def gen_download(
         return
 
     try:
+
         failed = await download_songs(client, songs)
     finally:
         client.active_download_urls.discard(url)
@@ -391,6 +405,43 @@ def error_button(url: str) -> Any:
     )
 
 
+def normalize_spotify_url(url: Any) -> Optional[str]:
+    """
+    Check that a URL is a plain open.spotify.com track, album, playlist or
+    artist URL, and drop its query string.
+
+    ### Arguments
+    - url: The URL to check.
+
+    ### Returns
+    - The URL without its query string, or None if it isn't supported.
+    """
+    if not isinstance(url, str):
+        return None
+
+    url = url.strip()
+    if SPOTIFY_URL_REGEX.match(url) is None:
+        return None
+
+    return url.split("?", 1)[0]
+
+
+def looks_like_url(search_term: Any) -> bool:
+    """
+    Check if a search term was meant to be a link, so unsupported links
+    are rejected with an error instead of being searched for as text.
+    """
+    if not isinstance(search_term, str):
+        return False
+
+    search_term = search_term.strip().lower()
+    return (
+        "://" in search_term
+        or search_term.startswith("spotify:")
+        or "spotify.link/" in search_term
+    )
+
+
 async def prepare_download(signals: Signals) -> Optional[List[Song]]:
     """
     Expand a track, playlist, album or artist URL into songs, the same way the
@@ -412,7 +463,18 @@ async def prepare_download(signals: Signals) -> Optional[List[Song]]:
         )
         return []
 
-    url = signals.song_url
+    url = normalize_spotify_url(signals.song_url)
+    if url is None:
+        app_state.logger.warning(
+            f"[{signals.client_id}] Rejected unsupported URL: {signals.song_url}"
+        )
+        client.download_errors[str(signals.song_url)] = INVALID_URL_MESSAGE
+        return []
+
+    # Use the normalized URL from here on, so the same link with and
+    # without ?si=... is treated as one URL
+    signals.song_url = url
+
     if url in client.active_download_urls:
         app_state.logger.info(
             f"[{signals.client_id}] Download already in progress for {url}, skipping."
