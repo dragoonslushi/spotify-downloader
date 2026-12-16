@@ -365,23 +365,30 @@ async def gen_download(
                 </button>
         """)
 
-    if songs is None:
-        songs = await prepare_download(signals)
-
-    if songs is None:
-        # Duplicate request for a URL that is still being downloaded
-        return
-
-    if not songs:
-        # prepare_download already recorded the error
-        yield error_button(url)
-        return
-
     try:
+        if songs is None:
+            songs = await prepare_download(signals)
+
+        if songs is None:
+            # Duplicate request for a URL that is still being downloaded
+            return
+
+        # prepare_download replaces signals.song_url with the normalized URL
+        # (unchanged if the URL was rejected)
+        url = signals.song_url
+
+        if not songs:
+            # prepare_download already recorded the error
+            yield error_button(url)
+            return
 
         failed = await download_songs(client, songs)
     finally:
-        client.active_download_urls.discard(url)
+        # Also runs when the SSE connection is cancelled. A duplicate request
+        # (songs is None) must not clear the mark of the download in progress.
+        # prepare_download replaces signals.song_url with the normalized URL.
+        if songs is not None:
+            client.active_download_urls.discard(signals.song_url)
 
     if failed:
         client.download_errors[url] = (
@@ -494,6 +501,7 @@ async def prepare_download(signals: Signals) -> Optional[List[Song]]:
         )
 
     client.active_download_urls.add(url)
+    resolved = False
     try:
         # get_simple_songs is blocking, so run it off the event loop
         songs = await asyncio.to_thread(
@@ -509,11 +517,17 @@ async def prepare_download(signals: Signals) -> Optional[List[Song]]:
         )
         if not songs:
             raise ValueError(f"No songs found for: {url}")
+        resolved = True
     except Exception as exception:  # pylint: disable=broad-except
         app_state.logger.error(f"Error downloading! {exception}")
         client.download_errors[url] = str(exception) or exception.__class__.__name__
-        client.active_download_urls.discard(url)
         return []
+    finally:
+        # On success the URL stays marked until the download finishes.
+        # On an error, or if this coroutine is cancelled (for example the
+        # browser disconnects while the URL is resolving), clear the mark.
+        if not resolved:
+            client.active_download_urls.discard(url)
 
     client.download_errors.pop(url, None)
     tracker = client.downloader.progress_handler.progress_tracker
