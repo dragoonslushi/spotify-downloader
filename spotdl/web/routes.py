@@ -5,6 +5,7 @@ Module which contains the web client routes and functions.
 import asyncio
 import re
 import uuid
+from html import escape
 from pathlib import Path
 from typing import Any, AsyncIterator, List, Optional, cast
 
@@ -34,6 +35,9 @@ router = APIRouter()
 _background_tasks: set = set()
 
 templates = Jinja2Templates(directory=Path(__file__).parent / "components")
+# The templates end in .j2, which Jinja's default autoescape doesn't cover
+templates.env.autoescape = True
+
 # Only plain open.spotify.com track, album, playlist and artist URLs are accepted.
 # Anything else (spotify.link, other hosts, http://) is rejected before any lookup.
 SPOTIFY_URL_REGEX = re.compile(
@@ -357,7 +361,7 @@ async def gen_download(
     url = signals.song_url
     app_state.logger.info(f"[{signals.client_id}] Download requested: {url}")
     yield SSE.patch_elements(f"""
-            <button id="download-{url}" class="btn btn-primary btn-square loading">
+            <button id="download-{escape(url, quote=True)}" class="btn btn-primary btn-square loading">
                 </button>
         """)
 
@@ -388,7 +392,7 @@ async def gen_download(
 
     client.download_errors.pop(url, None)
     yield SSE.patch_elements(f"""
-            <button id="download-{url}" class="btn btn-primary btn-square">
+            <button id="download-{escape(url, quote=True)}" class="btn btn-primary btn-square">
                     <iconify-icon icon="clarity:check-line" style="font-size: 24px"></iconify-icon>
                 </button>
         """)
@@ -399,7 +403,7 @@ def error_button(url: str) -> Any:
     Build the SSE event that turns a search result's download button into an error icon.
     """
     return SSE.patch_elements(
-        f'<button id="download-{url}" class="btn btn-error btn-square">'
+        f'<button id="download-{escape(url, quote=True)}" class="btn btn-error btn-square">'
         '<iconify-icon icon="clarity:error-line" style="font-size: 24px">'
         "</iconify-icon></button>"
     )
