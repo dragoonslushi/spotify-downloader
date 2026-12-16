@@ -13,25 +13,20 @@ from pathlib import Path
 import pytest
 
 from spotdl.web import routes
-from tests.web.test_playlist_downloads import (  # noqa: F401  pylint: disable=unused-import
-    client,
-)
-from tests.web.test_playlist_downloads import (  # noqa: F401  pylint: disable=unused-import
-    fake_app_state,
-)
-from tests.web.test_playlist_downloads import (  # noqa: F401  pylint: disable=unused-import
-    fake_downloader,
-)
-from tests.web.test_playlist_downloads import (
-    ALBUM,
-    ARTIST,
-    PLAYLIST,
-    TRACK,
-    finish_background_tasks,
-    make_song,
-    queued,
-    read_events,
-)
+from tests.web import test_playlist_downloads as playlist_tests
+
+# Reuse the fixtures and helpers of the playlist download tests
+client = playlist_tests.client
+fake_app_state = playlist_tests.fake_app_state
+fake_downloader = playlist_tests.fake_downloader
+ALBUM = playlist_tests.ALBUM
+ARTIST = playlist_tests.ARTIST
+PLAYLIST = playlist_tests.PLAYLIST
+TRACK = playlist_tests.TRACK
+finish_background_tasks = playlist_tests.finish_background_tasks
+make_song = playlist_tests.make_song
+queued = playlist_tests.queued
+read_events = playlist_tests.read_events
 
 NOT_FOUND_PLAYLIST = "https://open.spotify.com/playlist/0000000000000000000000"
 
