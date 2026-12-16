@@ -242,6 +242,8 @@ class Client:
 
         # self.websocket = websocket
         self.client_id = client_id
+        self.download_errors: Dict[str, str] = {}
+        self.active_download_urls: set = set()
         # self.update_callback = update_callback
         self.downloader = self.create_downloader()
 

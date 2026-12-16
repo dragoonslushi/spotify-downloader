@@ -5,10 +5,12 @@ Module which contains the web client routes and functions.
 import asyncio
 import uuid
 from pathlib import Path
-from typing import Any, Optional, cast
+from typing import Any, AsyncIterator, List, Optional, cast
 
 # from datastar_py.sse import DatastarEvent
-from datastar_py.fastapi import ReadSignals
+from datastar_py.fastapi import (
+    ReadSignals,
+)
 from datastar_py.fastapi import (
     ServerSentEventGenerator as SSE,  # DatastarResponse,; read_signals,
 )
@@ -20,13 +22,17 @@ from spotdl.download.downloader import AUDIO_PROVIDERS, LYRICS_PROVIDERS
 from spotdl.types.song import Song
 from spotdl.utils.config import get_spotdl_path
 from spotdl.utils.ffmpeg import FFMPEG_FORMATS
-from spotdl.utils.search import get_search_results
+from spotdl.utils.search import get_search_results, get_simple_songs
 from spotdl.utils.web import Client, app_state, validate_search_term
 from spotdl.web.utils import Signals, datastar_response, handle_signals
 
 __all__ = ["router"]
 
 router = APIRouter()
+
+# Strong references to background download tasks. asyncio only keeps weak
+# references to tasks, so without this a task can be garbage collected mid-run.
+_background_tasks: set = set()
 
 templates = Jinja2Templates(directory=Path(__file__).parent / "components")
 
@@ -136,10 +142,18 @@ async def handle_get_client_search(datastar_signals: ReadSignals):
         app_state.logger.info(
             f"[{signals.client_id}] Valid URL detected, redirecting to downloads..."
         )
-        yield SSE.redirect("/downloads")
         signals.song_url = signals.search_term
-        async for update in gen_download(signals):
-            yield update
+        # Resolve the URL before redirecting, so the queue already lists every
+        # song (or the error) when the downloads page opens.
+        songs_to_download = await prepare_download(signals)
+
+        # Download in the background. The redirect closes this SSE connection,
+        # which would cancel a download that ran inside this generator.
+        if songs_to_download is not None:
+            start_background_download(signals, songs_to_download)
+
+        yield SSE.redirect("/downloads")
+        return
 
     songs = get_search_results(signals.search_term)
     yield SSE.patch_elements(
@@ -173,7 +187,9 @@ async def handle_get_client_downloads(datastar_signals: ReadSignals):
         )
         yield SSE.patch_elements(
             templates.get_template("download-list.html.j2").render(
-                client_song_downloads=client_song_downloads.values()
+                client_song_downloads=client_song_downloads.values(),
+                download_errors=client.download_errors,
+                resolving=bool(client.active_download_urls),
             )
         )
         await asyncio.sleep(1)
@@ -307,9 +323,15 @@ async def handle_post_client_download(datastar_signals: ReadSignals):
 # HELPERS
 
 
-async def gen_download(signals: Signals):
+async def gen_download(
+    signals: Signals, songs: Optional[List[Song]] = None
+) -> AsyncIterator[Any]:
     """
     Generate the download process for the client.
+
+    ### Arguments
+    - signals: The signals sent by the client.
+    - songs: Songs already resolved from the URL, if any.
     """
     client = Client.get_instance(signals.client_id)
     if client is None:
@@ -320,13 +342,84 @@ async def gen_download(signals: Signals):
             templates.get_template("status-disconnected.html.j2").render()
         )
         return
-    app_state.logger.info(
-        f"[{signals.client_id}] Download requested: {signals.song_url}"
-    )
+
+    url = signals.song_url
+    app_state.logger.info(f"[{signals.client_id}] Download requested: {url}")
     yield SSE.patch_elements(f"""
-            <button id="download-{signals.song_url}" class="btn btn-primary btn-square loading">
+            <button id="download-{url}" class="btn btn-primary btn-square loading">
                 </button>
         """)
+
+    if songs is None:
+        songs = await prepare_download(signals)
+
+    if songs is None:
+        # Duplicate request for a URL that is still being downloaded
+        return
+
+    if not songs:
+        # prepare_download already recorded the error
+        yield error_button(url)
+        return
+
+    try:
+        failed = await download_songs(client, songs)
+    finally:
+        client.active_download_urls.discard(url)
+
+    if failed:
+        client.download_errors[url] = (
+            f"{len(failed)} of {len(songs)} song(s) failed: " + ", ".join(failed)
+        )
+        yield error_button(url)
+        return
+
+    client.download_errors.pop(url, None)
+    yield SSE.patch_elements(f"""
+            <button id="download-{url}" class="btn btn-primary btn-square">
+                    <iconify-icon icon="clarity:check-line" style="font-size: 24px"></iconify-icon>
+                </button>
+        """)
+
+
+def error_button(url: str) -> Any:
+    """
+    Build the SSE event that turns a search result's download button into an error icon.
+    """
+    return SSE.patch_elements(
+        f'<button id="download-{url}" class="btn btn-error btn-square">'
+        '<iconify-icon icon="clarity:error-line" style="font-size: 24px">'
+        "</iconify-icon></button>"
+    )
+
+
+async def prepare_download(signals: Signals) -> Optional[List[Song]]:
+    """
+    Expand a track, playlist, album or artist URL into songs, the same way the
+    CLI does, and add them to the client's queue so they show up right away.
+
+    Errors are stored on the client so the downloads page can show them.
+
+    ### Arguments
+    - signals: The signals sent by the client.
+
+    ### Returns
+    - The songs to download, an empty list if the URL couldn't be resolved,
+      or None if this URL is already being downloaded for this client.
+    """
+    client = Client.get_instance(signals.client_id)
+    if client is None:
+        app_state.logger.warning(
+            f"Client {signals.client_id} not found, cannot prepare download."
+        )
+        return []
+
+    url = signals.song_url
+    if url in client.active_download_urls:
+        app_state.logger.info(
+            f"[{signals.client_id}] Download already in progress for {url}, skipping."
+        )
+        return None
 
     # Use the server's output setting, clients can't choose where files go
     if app_state.web_settings.get("web_use_output_dir", False):
@@ -336,26 +429,110 @@ async def gen_download(signals: Signals):
             (get_spotdl_path() / f"web/sessions/{client.client_id}").absolute()
         )
 
+    client.active_download_urls.add(url)
     try:
-        # Fetch song metadata
-        song = Song.from_url(signals.song_url)
-        app_state.logger.info(f"Downloading song: {song}")
-
-        # Download Song
-        _, path = await client.downloader.pool_download(song)
-        yield SSE.patch_elements(f"""
-            <button id="download-{signals.song_url}" class="btn btn-primary btn-square">
-                    <iconify-icon icon="clarity:check-line" style="font-size: 24px"></iconify-icon>
-                </button>
-        """)
-
-        if path is None:
-            app_state.logger.error(f"Failure downloading {song.name}")
-
-        # return str(path.absolute())
-
-    except Exception as exception:
+        # get_simple_songs is blocking, so run it off the event loop
+        songs = await asyncio.to_thread(
+            get_simple_songs,
+            [url],
+            use_ytm_data=client.downloader_settings.get("ytm_data", False),
+            playlist_numbering=client.downloader_settings.get(
+                "playlist_numbering", False
+            ),
+            playlist_retain_track_cover=client.downloader_settings.get(
+                "playlist_retain_track_cover", False
+            ),
+        )
+        if not songs:
+            raise ValueError(f"No songs found for: {url}")
+    except Exception as exception:  # pylint: disable=broad-except
         app_state.logger.error(f"Error downloading! {exception}")
+        client.download_errors[url] = str(exception) or exception.__class__.__name__
+        client.active_download_urls.discard(url)
+        return []
+
+    client.download_errors.pop(url, None)
+    tracker = client.downloader.progress_handler.progress_tracker
+    for song in songs:
+        tracker.add(song)
+        if tracker.songs[song.url].progress == 0:
+            tracker.songs[song.url].message = "Queued"
+
+    app_state.logger.info(
+        f"[{signals.client_id}] Queued {len(songs)} song(s) from: {url}"
+    )
+    return songs
+
+
+async def download_songs(client: Client, songs: List[Song]) -> List[str]:
+    """
+    Download songs concurrently. pool_download limits how many run at once
+    with the downloader's semaphore (the "threads" setting).
+
+    ### Arguments
+    - client: The client to download for.
+    - songs: The songs to download.
+
+    ### Returns
+    - The display names of the songs that failed.
+    """
+    results = await asyncio.gather(
+        *(client.downloader.pool_download(song) for song in songs),
+        return_exceptions=True,
+    )
+
+    tracker = client.downloader.progress_handler.progress_tracker
+    failed = []
+    for song, result in zip(songs, results):
+        if isinstance(result, BaseException):
+            app_state.logger.error(f"Error downloading {song.name}! {result}")
+            failed.append(song.display_name)
+        elif result[1] is None:
+            app_state.logger.error(f"Failure downloading {song.name}")
+            failed.append(song.display_name)
+        else:
+            continue
+
+        entry = tracker.songs.get(song.url)
+        if entry is None:
+            tracker.add(song)
+            entry = tracker.songs[song.url]
+        entry.message = "Error"
+
+    return failed
+
+
+def start_background_download(
+    signals: Signals, songs: Optional[List[Song]] = None
+) -> None:
+    """
+    Run a download in a background task that isn't tied to an SSE connection.
+
+    ### Arguments
+    - signals: The signals sent by the client.
+    - songs: Songs already resolved from the URL, if any.
+    """
+    task = asyncio.create_task(run_download(signals, songs))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+async def run_download(signals: Signals, songs: Optional[List[Song]] = None) -> None:
+    """
+    Consume gen_download without sending its events anywhere.
+    """
+    try:
+        async for _ in gen_download(signals, songs):
+            pass
+    except Exception as exception:  # pylint: disable=broad-except
+        app_state.logger.error(f"Error downloading! {exception}")
+        client = Client.get_instance(signals.client_id)
+        if client is not None:
+            client.download_errors[signals.song_url] = str(exception)
+    finally:
+        client = Client.get_instance(signals.client_id)
+        if client is not None:
+            client.active_download_urls.discard(signals.song_url)
 
 
 # COMPONENTS
