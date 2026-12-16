@@ -511,6 +511,8 @@ async def prepare_download(signals: Signals) -> Optional[List[Song]]:
             playlist_numbering=client.downloader_settings.get(
                 "playlist_numbering", False
             ),
+            albums_to_ignore=client.downloader_settings.get("ignore_albums"),
+            album_type=client.downloader_settings.get("album_type"),
             playlist_retain_track_cover=client.downloader_settings.get(
                 "playlist_retain_track_cover", False
             ),
