@@ -42,7 +42,19 @@
         <div class="carousel carousel-end bg-base-200 rounded-box shadow-lg">
             {% for client_song_download in client_song_downloads %}
             <div key="{{ loop.index }}" class="carousel-item h-48">
-                <img src="{{ client_song_download.song.cover_url }}" />
+                {% set cover_url = client_song_download.song.cover_url %}
+                {% if cover_url %}
+                <img src="{{ cover_url }}" alt="" />
+                {% else %}
+                {# No album art yet (or at all): show a placeholder tile instead of a broken image #}
+                <div class="h-48 w-48 bg-base-300 flex items-center justify-center" aria-hidden="true">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                        class="stroke-current opacity-40 w-12 h-12">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M9 19V6l12-3v13M9 19a3 3 0 11-6 0 3 3 0 016 0zm12-3a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                    </svg>
+                </div>
+                {% endif %}
             </div>
             {% endfor %}
         </div>
@@ -55,7 +67,7 @@
                 </h2>
 
                 <p>
-                    {{ client_song_download.song.album_name }}
+                    {{ client_song_download.song.album_name or "" }}
                 </p>
                 <div class="stat-figure text-primary flex flex-wrap justify-end gap-2 items-center">
                     {# <div v-if="client_song_download.isErrored()" class="badge badge-error gap-2">

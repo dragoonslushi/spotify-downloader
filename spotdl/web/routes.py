@@ -3,6 +3,7 @@ Module which contains the web client routes and functions.
 """
 
 import asyncio
+import dataclasses
 import re
 import uuid
 from html import escape
@@ -10,9 +11,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, cast
 
 # from datastar_py.sse import DatastarEvent
-from datastar_py.fastapi import (
-    ReadSignals,
-)
+from datastar_py.fastapi import ReadSignals
 from datastar_py.fastapi import (
     ServerSentEventGenerator as SSE,  # DatastarResponse,; read_signals,
 )
@@ -21,6 +20,7 @@ from fastapi.templating import Jinja2Templates
 
 from spotdl._version import __version__
 from spotdl.download.downloader import AUDIO_PROVIDERS, LYRICS_PROVIDERS
+from spotdl.download.progress_handler import ClientSongDownload
 from spotdl.types.song import Song
 from spotdl.utils.config import get_spotdl_path
 from spotdl.utils.ffmpeg import FFMPEG_FORMATS
@@ -581,6 +581,31 @@ async def prepare_download(signals: Signals) -> Optional[List[Song]]:
     return songs
 
 
+def update_queued_song_metadata(
+    entry: Optional[ClientSongDownload], downloaded: Optional[Song]
+) -> None:
+    """
+    Fill in metadata that the queued song is missing from the song the
+    downloader returned, which may have been reinitialized from Spotify.
+
+    Only missing fields are filled, so metadata that was set on purpose when
+    the song was expanded (for example by playlist numbering) is kept.
+
+    ### Arguments
+    - entry: The queued song's progress entry, if it is still tracked.
+    - downloaded: The song returned by the downloader.
+    """
+    if entry is None or not isinstance(downloaded, Song) or downloaded is entry.song:
+        return
+
+    for field in dataclasses.fields(entry.song):
+        if (
+            getattr(entry.song, field.name, None) is None
+            and getattr(downloaded, field.name, None) is not None
+        ):
+            setattr(entry.song, field.name, getattr(downloaded, field.name))
+
+
 async def download_songs(client: Client, songs: List[Song]) -> List[str]:
     """
     Download songs concurrently. pool_download limits how many run at once
@@ -593,8 +618,20 @@ async def download_songs(client: Client, songs: List[Song]) -> List[str]:
     ### Returns
     - The display names of the songs that failed.
     """
+    tracker = client.downloader.progress_handler.progress_tracker
+
+    async def download_one(song: Song):
+        """Download one song and copy back any metadata the downloader filled in"""
+        result = await client.downloader.pool_download(song)
+        # Playlist songs are expanded without album details (the playlist
+        # response leaves the album empty), so the downloader fills them in
+        # on its own copy of the song. Copy them back to the queued song so
+        # the queue can show the album art and album name.
+        update_queued_song_metadata(tracker.songs.get(song.url), result[0])
+        return result
+
     results = await asyncio.gather(
-        *(client.downloader.pool_download(song) for song in songs),
+        *(download_one(song) for song in songs),
         return_exceptions=True,
     )
 
