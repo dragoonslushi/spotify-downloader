@@ -13,14 +13,20 @@ from pathlib import Path
 import pytest
 
 from spotdl.web import routes
+from tests.web.test_playlist_downloads import (  # noqa: F401  pylint: disable=unused-import
+    client,
+)
+from tests.web.test_playlist_downloads import (  # noqa: F401  pylint: disable=unused-import
+    fake_app_state,
+)
+from tests.web.test_playlist_downloads import (  # noqa: F401  pylint: disable=unused-import
+    fake_downloader,
+)
 from tests.web.test_playlist_downloads import (
     ALBUM,
     ARTIST,
     PLAYLIST,
     TRACK,
-    client,  # noqa: F401  pylint: disable=unused-import
-    fake_app_state,  # noqa: F401  pylint: disable=unused-import
-    fake_downloader,  # noqa: F401  pylint: disable=unused-import
     finish_background_tasks,
     make_song,
     queued,

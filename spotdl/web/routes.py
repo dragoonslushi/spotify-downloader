@@ -360,8 +360,9 @@ async def gen_download(
 
     url = signals.song_url
     app_state.logger.info(f"[{signals.client_id}] Download requested: {url}")
+    safe_url = escape(url, quote=True)
     yield SSE.patch_elements(f"""
-            <button id="download-{escape(url, quote=True)}" class="btn btn-primary btn-square loading">
+            <button id="download-{safe_url}" class="btn btn-primary btn-square loading">
                 </button>
         """)
 
@@ -399,7 +400,7 @@ async def gen_download(
 
     client.download_errors.pop(url, None)
     yield SSE.patch_elements(f"""
-            <button id="download-{escape(url, quote=True)}" class="btn btn-primary btn-square">
+            <button id="download-{safe_url}" class="btn btn-primary btn-square">
                     <iconify-icon icon="clarity:check-line" style="font-size: 24px"></iconify-icon>
                 </button>
         """)
