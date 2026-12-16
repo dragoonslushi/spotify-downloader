@@ -719,6 +719,34 @@ def parse_web_options(parser: _ArgumentGroup):
         help="File Path to the TLS Certificate Authority File (PEM format).",
     )
 
+    # "Open storage target" link (Synology DSM File Station)
+    parser.add_argument(
+        "--web-storage-dsm-url",
+        type=str,
+        help=(
+            "DSM base URL for the 'Open storage target' link in the web UI, "
+            "for example https://<nas-host>:5001. The link is hidden unless all "
+            "three --web-storage-* options are set."
+        ),
+    )
+
+    parser.add_argument(
+        "--web-storage-local-root",
+        type=str,
+        help=(
+            "Local folder (NAS mount) that maps to --web-storage-share-path, "
+            "for example /home/user/Storage."
+        ),
+    )
+
+    parser.add_argument(
+        "--web-storage-share-path",
+        type=str,
+        help=(
+            "Path of the local root as seen in DSM File Station, " "for example /Music."
+        ),
+    )
+
 
 def parse_misc_options(parser: _ArgumentGroup):
     """

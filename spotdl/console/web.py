@@ -18,6 +18,7 @@ from spotdl._version import __version__
 from spotdl.types.options import DownloaderOptions, WebOptions
 from spotdl.utils.config import get_spotdl_path, get_web_ui_path
 from spotdl.utils.logging import NAME_TO_LEVEL
+from spotdl.utils.storage_target import validate_storage_target_settings
 from spotdl.utils.web import (
     ALLOWED_ORIGINS,
     SPAStaticFiles,
@@ -53,6 +54,7 @@ def web(web_settings: WebOptions, downloader_settings: DownloaderOptions):
 
     # Initialize the web server settings
     app_state.web_settings = web_settings
+    app_state.storage_target_config = validate_storage_target_settings(web_settings)
     app_state.logger = uvicorn_logger
 
     # Create the event loop
@@ -129,6 +131,13 @@ def web(web_settings: WebOptions, downloader_settings: DownloaderOptions):
             "Files are stored in current directory "
             "to save them to temporary directory "
             "disable the `web_use_output_dir` option "
+        )
+
+    if app_state.storage_target_config is not None:
+        logger.info(
+            "Storage target links enabled: %s -> %s",
+            app_state.storage_target_config[1],
+            app_state.storage_target_config[2],
         )
 
     logger.info("Starting web server \n")

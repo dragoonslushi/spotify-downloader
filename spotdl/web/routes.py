@@ -7,10 +7,12 @@ import re
 import uuid
 from html import escape
 from pathlib import Path
-from typing import Any, AsyncIterator, List, Optional, cast
+from typing import Any, AsyncIterator, Dict, List, Optional, cast
 
 # from datastar_py.sse import DatastarEvent
-from datastar_py.fastapi import ReadSignals
+from datastar_py.fastapi import (
+    ReadSignals,
+)
 from datastar_py.fastapi import (
     ServerSentEventGenerator as SSE,  # DatastarResponse,; read_signals,
 )
@@ -23,6 +25,7 @@ from spotdl.types.song import Song
 from spotdl.utils.config import get_spotdl_path
 from spotdl.utils.ffmpeg import FFMPEG_FORMATS
 from spotdl.utils.search import get_search_results, get_simple_songs
+from spotdl.utils.storage_target import storage_target_link_for
 from spotdl.utils.web import Client, app_state, validate_search_term
 from spotdl.web.utils import Signals, datastar_response, handle_signals
 
@@ -89,6 +92,36 @@ async def downloads(request: Request):
             "__version__": __version__,
         },
     )
+
+
+def get_storage_target_links(entries: Any) -> Dict[str, str]:
+    """
+    Build "Open storage target" links for finished songs.
+
+    Only songs that finished successfully (Done or Skipped, not Error) and
+    have a recorded file path get a link. Songs whose album folder is
+    outside the mapped local root are left out.
+
+    ### Arguments
+    - entries: The client's ClientSongDownload entries.
+
+    ### Returns
+    - Mapping of song URL to link.
+    """
+
+    config = getattr(app_state, "storage_target_config", None)
+    if config is None:
+        return {}
+
+    links: Dict[str, str] = {}
+    for entry in entries:
+        if entry.progress != 100 or entry.message == "Error":
+            continue
+        link = storage_target_link_for(entry.path, config)
+        if link is not None:
+            links[entry.song.url] = link
+
+    return links
 
 
 # ACTIONS
@@ -205,6 +238,9 @@ async def handle_get_client_downloads(datastar_signals: ReadSignals):
                 client_song_downloads=client_song_downloads.values(),
                 download_errors=client.download_errors,
                 resolving=bool(client.active_download_urls),
+                storage_target_links=get_storage_target_links(
+                    client_song_downloads.values()
+                ),
             )
         )
         await asyncio.sleep(1)
@@ -572,6 +608,11 @@ async def download_songs(client: Client, songs: List[Song]) -> List[str]:
             app_state.logger.error(f"Failure downloading {song.name}")
             failed.append(song.display_name)
         else:
+            # Skipped songs (file already exists) don't record their path
+            # in the progress tracker, but the result has it
+            entry = tracker.songs.get(song.url)
+            if entry is not None and entry.path is None:
+                entry.path = str(result[1])
             continue
 
         entry = tracker.songs.get(song.url)

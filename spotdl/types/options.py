@@ -107,6 +107,9 @@ class WebOptions(TypedDict):
     ca_file: Optional[str]
     allowed_origins: Optional[List[str]]
     keep_sessions: bool
+    web_storage_dsm_url: Optional[str]
+    web_storage_local_root: Optional[str]
+    web_storage_share_path: Optional[str]
 
 
 class SpotDLOptions(SpotifyOptions, DownloaderOptions, WebOptions):
@@ -201,6 +204,9 @@ class WebOptionalOptions(TypedDict, total=False):
     ca_file: Optional[str]
     allowed_origins: Optional[str]
     keep_sessions: bool
+    web_storage_dsm_url: Optional[str]
+    web_storage_local_root: Optional[str]
+    web_storage_share_path: Optional[str]
 
 
 class SpotDLOptionalOptions(

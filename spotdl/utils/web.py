@@ -407,6 +407,8 @@ class ApplicationState:
     downloader_settings: DownloaderOptions
     clients: Dict[str, Client] = {}
     logger: logging.Logger
+    # Validated Storage target link settings, or None when disabled
+    storage_target_config: Optional[tuple] = None
 
 
 app_state: ApplicationState = ApplicationState()

@@ -381,6 +381,9 @@ WEB_OPTIONS: WebOptions = {
     "ca_file": None,
     "allowed_origins": None,
     "keep_sessions": False,
+    "web_storage_dsm_url": None,
+    "web_storage_local_root": None,
+    "web_storage_share_path": None,
 }
 
 # Type: ignore because of the issues above

@@ -57,7 +57,7 @@
                 <p>
                     {{ client_song_download.song.album_name }}
                 </p>
-                <div class="stat-figure text-primary flex space-x-2 items-center">
+                <div class="stat-figure text-primary flex flex-wrap justify-end gap-2 items-center">
                     {# <div v-if="client_song_download.isErrored()" class="badge badge-error gap-2">
                         error
                     </div> #}
@@ -74,6 +74,12 @@
                         /', '%2f' ) }}&client_id=' + $client_id}" download>
                         <iconify-icon icon="clarity:download-line" style="font-size: 24px"></iconify-icon>
                     </a>
+                    {% set storage_target_link = (storage_target_links or {}).get(client_song_download.song.url) %}
+                    {% if storage_target_link and client_song_download.message != "Error" %}
+                    <a class="btn btn-outline btn-sm min-h-11 px-3 whitespace-nowrap"
+                        href="{{ storage_target_link }}" target="_blank" rel="noopener noreferrer"
+                        title="Open this album folder in the storage target File Station">Open storage target</a>
+                    {% endif %}
                     {% elif client_song_download.message == "Error" %}
                     <span class="badge badge-error">Error</span>
                     {% elif client_song_download.progress == 0 %}
