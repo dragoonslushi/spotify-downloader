@@ -8,9 +8,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, List, Optional, cast
 
 # from datastar_py.sse import DatastarEvent
-from datastar_py.fastapi import (
-    ReadSignals,
-)
+from datastar_py.fastapi import ReadSignals
 from datastar_py.fastapi import (
     ServerSentEventGenerator as SSE,  # DatastarResponse,; read_signals,
 )
